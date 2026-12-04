@@ -3,6 +3,7 @@ package com.netsec.tcpdump.analyzer;
 import com.netsec.tcpdump.model.Alert;
 import com.netsec.tcpdump.model.Packet;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,37 +21,53 @@ public class DnsTunnelingRule implements SecurityRule {
 
     @Override
     public List<Alert> evaluate(List<Packet> packets) {
-        Map<String, List<Packet>> dnsBySource = packets.stream()
-                .filter(p -> p.getDnsQuery() != null)
-                .collect(Collectors.groupingBy(Packet::getSrcHost, LinkedHashMap::new, Collectors.toList()));
+        Map<String, List<Packet>> dnsBySource = orderedPackets(packets).stream()
+            .filter(packet -> packet.getDnsQuery() != null)
+            .collect(Collectors.groupingBy(Packet::getSrcHost,
+                LinkedHashMap::new, Collectors.toList()));
 
         List<Alert> alerts = new ArrayList<>();
         for (Map.Entry<String, List<Packet>> entry : dnsBySource.entrySet()) {
-            String src = entry.getKey();
-            List<Packet> list = entry.getValue();
+            List<Packet> queries = entry.getValue();
+            int bestLeft = 0;
+            int bestRight = -1;
+            int maxBurst = 0;
+            int left = 0;
 
-            List<Packet> suspiciousPackets = list.stream()
-                    .filter(p -> p.getDnsQuery().length() >= 45)
-                    .toList();
-
-            if (list.size() >= threshold || !suspiciousPackets.isEmpty()) {
-                List<String> evidence = new ArrayList<>();
-                evidence.add("Tổng truy vấn DNS từ " + src + ": " + list.size() + " (ngưỡng: " + threshold + ")");
-                List<Packet> sampleSource = suspiciousPackets.isEmpty() ? list : suspiciousPackets;
-                int sampleCount = Math.min(5, sampleSource.size());
-                for (int i = 0; i < sampleCount; i++) {
-                    evidence.add(formatPacketEvidence(sampleSource.get(i)));
+            for (int right = 0; right < queries.size(); right++) {
+                while (left < right && Duration.between(
+                    queries.get(left).getTimestamp(), queries.get(right).getTimestamp()
+                ).getSeconds() > windowSeconds) {
+                    left++;
                 }
-
-                alerts.add(new Alert(
-                        "HIGH",
-                        "Exfiltration / DNS Tunneling",
-                        "Nghi vấn đường hầm DNS (DNS Tunneling) hoặc truy vấn DNS bất thường từ " + src,
-                        "Phát hiện tên miền con có độ dài lớn bất thường (dấu hiệu mã hóa dữ liệu tuồn ra ngoài qua DNS) hoặc tần suất truy vấn cao.",
-                        evidence,
-                        "Kiểm tra tiến trình phát sinh truy vấn DNS trên máy trạm và giám sát lưu lượng tới DNS Resolver."
-                ));
+                int count = right - left + 1;
+                if (count > maxBurst) {
+                    maxBurst = count;
+                    bestLeft = left;
+                    bestRight = right;
+                }
             }
+
+            List<Packet> suspiciousLongQueries = queries.stream()
+                .filter(packet -> packet.getDnsQuery().length() >= 45)
+                .toList();
+            boolean frequencyExceeded = maxBurst >= threshold;
+            if (!frequencyExceeded && suspiciousLongQueries.isEmpty()) continue;
+
+            List<Packet> evidencePackets = frequencyExceeded
+                ? queries.subList(bestLeft, bestRight + 1) : suspiciousLongQueries;
+            List<String> evidence = new ArrayList<>();
+            evidence.add("Tổng truy vấn DNS từ " + entry.getKey() + ": " + queries.size());
+            evidence.add("Số truy vấn lớn nhất trong " + windowSeconds + "s: " + maxBurst
+                + " (ngưỡng: " + threshold + ")");
+            evidence.add("Số truy vấn có tên miền dài từ 45 ký tự: " + suspiciousLongQueries.size());
+            for (Packet packet : evidencePackets) evidence.add(formatPacketEvidence(packet));
+
+            alerts.add(new Alert("HIGH", "Exfiltration / DNS Tunneling",
+                "Nghi vấn đường hầm DNS hoặc truy vấn DNS bất thường từ " + entry.getKey(),
+                "Phát hiện tần suất truy vấn cao trong cửa sổ thời gian hoặc tên miền con có độ dài lớn bất thường.",
+                evidence,
+                "Kiểm tra tiến trình phát sinh DNS trên máy trạm và giám sát lưu lượng tới DNS Resolver."));
         }
         return alerts;
     }

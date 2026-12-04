@@ -7,6 +7,7 @@ import java.time.LocalDate;
 public class AnalysisConfig {
     public static final String DEFAULT_LOG_FILE = "tcpdump_traffic_sample.log";
     public static final String DEFAULT_JSON_FILE = "security_analysis_report.json";
+    private static final int DEFAULT_DDOS_PACKET_THRESHOLD = 30;
 
     private final Path inputFile;
     private final Path outputJsonFile;
@@ -18,20 +19,39 @@ public class AnalysisConfig {
     private final int dnsThreshold;
     private final int bruteForceThreshold;
     private final int ddosThreshold;
+    private final int ddosPacketThreshold;
 
     public AnalysisConfig(Path inputFile, Path outputJsonFile, LocalDate baseDate,
                           int windowSeconds, int synThreshold, int icmpThreshold,
-                          int scanThreshold, int dnsThreshold, int bruteForceThreshold,int ddosThreshold) {
+                          int scanThreshold, int dnsThreshold, int bruteForceThreshold,
+                          int ddosThreshold) {
+        this(inputFile, outputJsonFile, baseDate, windowSeconds, synThreshold, icmpThreshold,
+             scanThreshold, dnsThreshold, bruteForceThreshold, ddosThreshold,
+             DEFAULT_DDOS_PACKET_THRESHOLD);
+    }
+
+    public AnalysisConfig(Path inputFile, Path outputJsonFile, LocalDate baseDate,
+                          int windowSeconds, int synThreshold, int icmpThreshold,
+                          int scanThreshold, int dnsThreshold, int bruteForceThreshold,
+                          int ddosThreshold, int ddosPacketThreshold) {
         this.inputFile = inputFile;
         this.outputJsonFile = outputJsonFile;
         this.baseDate = baseDate;
-        this.windowSeconds = windowSeconds;
-        this.synThreshold = synThreshold;
-        this.icmpThreshold = icmpThreshold;
-        this.scanThreshold = scanThreshold;
-        this.dnsThreshold = dnsThreshold;
-        this.bruteForceThreshold = bruteForceThreshold;
-        this.ddosThreshold = ddosThreshold;
+        this.windowSeconds = positive("windowSeconds", windowSeconds);
+        this.synThreshold = positive("synThreshold", synThreshold);
+        this.icmpThreshold = positive("icmpThreshold", icmpThreshold);
+        this.scanThreshold = positive("scanThreshold", scanThreshold);
+        this.dnsThreshold = positive("dnsThreshold", dnsThreshold);
+        this.bruteForceThreshold = positive("bruteForceThreshold", bruteForceThreshold);
+        this.ddosThreshold = positive("ddosThreshold", ddosThreshold);
+        this.ddosPacketThreshold = positive("ddosPacketThreshold", ddosPacketThreshold);
+    }
+
+    private static int positive(String name, int value) {
+        if (value < 1) {
+            throw new IllegalArgumentException(name + " phải lớn hơn 0.");
+        }
+        return value;
     }
 
     public static AnalysisConfig parseArgs(String[] args) {
@@ -45,54 +65,45 @@ public class AnalysisConfig {
         int dnsThreshold = 20;
         int bruteForceThreshold = 5;
         int ddosThreshold = 6;
+        int ddosPacketThreshold = DEFAULT_DDOS_PACKET_THRESHOLD;
+        boolean inputProvided = false;
 
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             switch (arg) {
-                case "--json" -> {
-                    if (i + 1 < args.length) jsonFile = args[++i];
-                }
-                case "--date" -> {
-                    if (i + 1 < args.length) baseDate = LocalDate.parse(args[++i]);
-                }
-                case "--window" -> {
-                    if (i + 1 < args.length) windowSeconds = Integer.parseInt(args[++i]);
-                }
-                case "--syn-threshold" -> {
-                    if (i + 1 < args.length) synThreshold = Integer.parseInt(args[++i]);
-                }
-                case "--icmp-threshold" -> {
-                    if (i + 1 < args.length) icmpThreshold = Integer.parseInt(args[++i]);
-                }
-                case "--scan-threshold" -> {
-                    if (i + 1 < args.length) scanThreshold = Integer.parseInt(args[++i]);
-                }
-                case "--dns-threshold" -> {
-                    if (i + 1 < args.length) dnsThreshold = Integer.parseInt(args[++i]);
-                }
-                case "--brute-force-threshold" -> {
-                    if (i + 1 < args.length) bruteForceThreshold = Integer.parseInt(args[++i]);
-                }
+                case "--json" -> jsonFile = requireValue(args, ++i, arg);
+                case "--date" -> baseDate = LocalDate.parse(requireValue(args, ++i, arg));
+                case "--window" -> windowSeconds = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--syn-threshold" -> synThreshold = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--icmp-threshold" -> icmpThreshold = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--scan-threshold" -> scanThreshold = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--dns-threshold" -> dnsThreshold = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--brute-force-threshold" -> bruteForceThreshold = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--ddos-threshold" -> ddosThreshold = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--ddos-packet-threshold" -> ddosPacketThreshold = Integer.parseInt(requireValue(args, ++i, arg));
                 default -> {
-                    if (!arg.startsWith("--")) {
-                        logFile = arg;
+                    if (arg.startsWith("--")) {
+                        throw new IllegalArgumentException("Tham số không được hỗ trợ: " + arg);
                     }
+                    if (inputProvided) {
+                        throw new IllegalArgumentException("Chỉ chấp nhận một file log đầu vào.");
+                    }
+                    logFile = arg;
+                    inputProvided = true;
                 }
             }
         }
 
-        return new AnalysisConfig(
-            Paths.get(logFile),
-            Paths.get(jsonFile),
-            baseDate,
-            windowSeconds,
-            synThreshold,
-            icmpThreshold,
-            scanThreshold,
-            dnsThreshold,
-            bruteForceThreshold,
-            ddosThreshold
-        );
+        return new AnalysisConfig(Paths.get(logFile), Paths.get(jsonFile), baseDate,
+            windowSeconds, synThreshold, icmpThreshold, scanThreshold, dnsThreshold,
+            bruteForceThreshold, ddosThreshold, ddosPacketThreshold);
+    }
+
+    private static String requireValue(String[] args, int index, String option) {
+        if (index >= args.length || args[index].startsWith("--")) {
+            throw new IllegalArgumentException("Thiếu giá trị cho tham số " + option);
+        }
+        return args[index];
     }
 
     public Path getInputFile() { return inputFile; }
@@ -105,4 +116,5 @@ public class AnalysisConfig {
     public int getDnsThreshold() { return dnsThreshold; }
     public int getBruteForceThreshold() { return bruteForceThreshold; }
     public int getDdosThreshold() { return ddosThreshold; }
+    public int getDdosPacketThreshold() { return ddosPacketThreshold; }
 }

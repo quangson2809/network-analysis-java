@@ -12,7 +12,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 public class BruteForceRule implements SecurityRule {
-    private static final Set<Integer> AUTH_PORTS = Set.of(21, 22, 23, 25, 80, 110, 143, 443, 445, 3306, 3389, 5432, 8080);
+    private static final Set<Integer> AUTH_PORTS =
+        Set.of(21, 22, 23, 25, 80, 110, 143, 443, 445, 3306, 3389, 5432, 8080);
 
     private final int windowSeconds;
     private final int threshold;
@@ -24,25 +25,24 @@ public class BruteForceRule implements SecurityRule {
 
     @Override
     public List<Alert> evaluate(List<Packet> packets) {
-        Map<String, List<Packet>> attemptsByPair = packets.stream()
-                .filter(this::isAuthAttempt)
-                .collect(Collectors.groupingBy(
-                        p -> p.getSrcHost() + " -> " + p.getFormattedDestination(),
-                        LinkedHashMap::new,
-                        Collectors.toList()
-                ));
+        Map<String, List<Packet>> attemptsByPair = orderedPackets(packets).stream()
+            .filter(this::isAuthAttempt)
+            .collect(Collectors.groupingBy(packet ->
+                packet.getSrcHost() + " -> " + packet.getFormattedDestination(),
+                LinkedHashMap::new, Collectors.toList()));
 
         List<Alert> alerts = new ArrayList<>();
         for (Map.Entry<String, List<Packet>> entry : attemptsByPair.entrySet()) {
-            String flow = entry.getKey();
-            List<Packet> list = entry.getValue();
-
+            List<Packet> attempts = entry.getValue();
             int maxBurst = 0;
             int bestLeft = 0;
             int bestRight = -1;
             int left = 0;
-            for (int right = 0; right < list.size(); right++) {
-                while (Duration.between(list.get(left).getTimestamp(), list.get(right).getTimestamp()).getSeconds() > windowSeconds) {
+
+            for (int right = 0; right < attempts.size(); right++) {
+                while (left < right && Duration.between(
+                    attempts.get(left).getTimestamp(), attempts.get(right).getTimestamp()
+                ).getSeconds() > windowSeconds) {
                     left++;
                 }
                 int count = right - left + 1;
@@ -54,35 +54,29 @@ public class BruteForceRule implements SecurityRule {
             }
 
             if (maxBurst >= threshold && bestRight >= bestLeft) {
-                List<Packet> bestWindow = list.subList(bestLeft, bestRight + 1);
+                List<Packet> window = attempts.subList(bestLeft, bestRight + 1);
                 List<String> evidence = new ArrayList<>();
-                evidence.add("Số lần thử kết nối/xác thực trong " + windowSeconds + "s: " + maxBurst + " (ngưỡng: " + threshold + ")");
-                int sampleCount = Math.min(5, bestWindow.size());
-                for (int i = 0; i < sampleCount; i++) {
-                    evidence.add(formatPacketEvidence(bestWindow.get(i)));
-                }
+                evidence.add("Số lần thử kết nối/xác thực trong " + windowSeconds + "s: "
+                    + maxBurst + " (ngưỡng: " + threshold + ")");
+                for (Packet packet : window) evidence.add(formatPacketEvidence(packet));
 
-                alerts.add(new Alert(
-                        "CRITICAL",
-                        "Credential Access / Brute Force",
-                        "Phát hiện tấn công dò mật khẩu (Brute Force) trên luồng " + flow,
-                        "Địa chỉ nguồn liên tục khởi tạo phiên kết nối hoặc gửi yêu cầu xác thực tới cùng một cổng dịch vụ.",
-                        evidence,
-                        "Kích hoạt Fail2Ban / khóa tài khoản tạm thời sau nhiều lần sai, áp dụng xác thực khóa công khai (SSH Key) hoặc MFA."
-                ));
+                alerts.add(new Alert("CRITICAL", "Credential Access / Brute Force",
+                    "Phát hiện tấn công dò mật khẩu (Brute Force) trên luồng " + entry.getKey(),
+                    "Địa chỉ nguồn liên tục khởi tạo phiên kết nối hoặc gửi yêu cầu xác thực tới cùng một cổng dịch vụ.",
+                    evidence,
+                    "Kích hoạt Fail2Ban/khóa tài khoản tạm thời sau nhiều lần sai; áp dụng SSH Key hoặc MFA."));
             }
         }
         return alerts;
     }
 
-    private boolean isAuthAttempt(Packet p) {
-        if (p.getDstPort() == null || !AUTH_PORTS.contains(p.getDstPort())) {
-            return false;
-        }
-        boolean isSynStart = "S".equals(p.getFlags());
-        boolean isHttpLoginPost = "POST".equalsIgnoreCase(p.getHttpMethod())
-                && p.getHttpPath() != null
-                && (p.getHttpPath().toLowerCase().contains("login") || p.getHttpPath().toLowerCase().contains("auth"));
-        return isSynStart || isHttpLoginPost;
+    private boolean isAuthAttempt(Packet packet) {
+        if (packet.getDstPort() == null || !AUTH_PORTS.contains(packet.getDstPort())) return false;
+        boolean synStart = "S".equals(packet.getFlags());
+        boolean httpLoginPost = "POST".equalsIgnoreCase(packet.getHttpMethod())
+            && packet.getHttpPath() != null
+            && (packet.getHttpPath().toLowerCase().contains("login")
+                || packet.getHttpPath().toLowerCase().contains("auth"));
+        return synStart || httpLoginPost;
     }
 }

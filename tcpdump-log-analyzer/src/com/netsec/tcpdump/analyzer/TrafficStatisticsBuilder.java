@@ -16,137 +16,139 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class TrafficStatisticsBuilder {
-
     private static final Pattern IPV4_PATTERN =
         Pattern.compile("^\\d{1,3}(?:\\.\\d{1,3}){3}$");
 
     public TrafficStatistics build(List<Packet> packets, List<Integer> ignoredLineNumbers) {
-        LocalDateTime timeStart = packets.stream()
-            .map(Packet::getTimestamp)
-            .min(LocalDateTime::compareTo)
-            .orElse(null);
+        LocalDateTime timeStart = packets.stream().map(Packet::getTimestamp)
+            .filter(Objects::nonNull).min(LocalDateTime::compareTo).orElse(null);
+        LocalDateTime timeEnd = packets.stream().map(Packet::getTimestamp)
+            .filter(Objects::nonNull).max(LocalDateTime::compareTo).orElse(null);
 
-        LocalDateTime timeEnd = packets.stream()
-            .map(Packet::getTimestamp)
-            .max(LocalDateTime::compareTo)
-            .orElse(null);
+        return new TrafficStatistics(packets.size(), ignoredLineNumbers.size(), ignoredLineNumbers,
+            timeStart, timeEnd, buildProtocolCounts(packets),
+            countAndSort(packets.stream().map(Packet::getSrcHost)),
+            countAndSort(packets.stream().map(Packet::getDstHost)),
+            countAndSort(packets.stream().map(Packet::getDstPort).filter(Objects::nonNull)),
+            countAndSort(packets.stream().map(Packet::getFlags)
+                .filter(value -> value != null && !value.isEmpty())),
+            countAndSort(packets.stream().map(Packet::getDnsQuery).filter(Objects::nonNull)),
+            buildConversations(packets));
+    }
 
-        Map<String, Long> topSources = countAndSort(
-            packets.stream().map(Packet::getSrcHost), 10
-        );
-        Map<String, Long> topDestinations = countAndSort(
-            packets.stream().map(Packet::getDstHost), 10
-        );
-        Map<Integer, Long> destinationPorts = countAndSort(
-            packets.stream().map(Packet::getDstPort).filter(Objects::nonNull), 15
-        );
-        Map<String, Long> tcpFlags = countAndSort(
-            packets.stream().map(Packet::getFlags).filter(f -> f != null && !f.isEmpty()), 15
-        );
-        Map<String, Long> dnsQueries = countAndSort(
-            packets.stream().map(Packet::getDnsQuery).filter(Objects::nonNull), 15
-        );
-        List<HostConversation> conversations = buildConversations(packets);
+    private Map<String, Long> buildProtocolCounts(List<Packet> packets) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        counts.put("Frames", (long) packets.size());
+        for (Packet packet : packets) {
+            String network = packet.getProtocol();
+            if ("IP".equalsIgnoreCase(network)) increment(counts, "IPv4");
+            if ("IP6".equalsIgnoreCase(network)) increment(counts, "IPv6");
+            if ("ARP".equalsIgnoreCase(network)) increment(counts, "ARP");
 
-        return new TrafficStatistics(
-            packets.size(),
-            ignoredLineNumbers.size(),
-            ignoredLineNumbers,
-            timeStart,
-            timeEnd,
-            topSources,
-            topDestinations,
-            destinationPorts,
-            tcpFlags,
-            dnsQueries,
-            conversations
-        );
+            String transport = packet.getTransportProtocol();
+            if (transport != null && !("ARP".equalsIgnoreCase(network)
+                    && "ARP".equalsIgnoreCase(transport))) {
+                increment(counts, transport.toUpperCase());
+            }
+            String rawLine = packet.getRawLine();
+            if (rawLine != null && rawLine.toLowerCase().contains("ethertype")) {
+                increment(counts, "Ethernet");
+            }
+        }
+        return counts.entrySet().stream()
+            .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder())
+                .thenComparing(Map.Entry::getKey))
+            .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue,
+                (first, second) -> first, LinkedHashMap::new));
+    }
+
+    private void increment(Map<String, Long> counts, String key) {
+        counts.merge(key, 1L, Long::sum);
     }
 
     private List<HostConversation> buildConversations(List<Packet> packets) {
-        Map<String, ConversationAccumulator> map = new LinkedHashMap<>();
+        Map<String, ConversationAccumulator> byHostPair = new LinkedHashMap<>();
+        for (Packet packet : packets) {
+            String source = packet.getSrcHost();
+            String destination = packet.getDstHost();
+            if (source == null || destination == null) continue;
 
-        for (Packet p : packets) {
-            String src = p.getSrcHost();
-            String dst = p.getDstHost();
-            if (src == null || dst == null) {
-                continue;
-            }
-
-            String canonicalKey = (src.compareTo(dst) <= 0) ? (src + "\0" + dst) : (dst + "\0" + src);
-            ConversationAccumulator acc = map.computeIfAbsent(
-                canonicalKey,
-                k -> new ConversationAccumulator(src, dst, map.size())
-            );
-            acc.recordPacket(src);
+            boolean sourceIsA = compareHosts(source, destination) <= 0;
+            String addressA = sourceIsA ? source : destination;
+            String addressB = sourceIsA ? destination : source;
+            String key = addressA + "\u0000" + addressB;
+            ConversationAccumulator accumulator = byHostPair.computeIfAbsent(
+                key, ignored -> new ConversationAccumulator(addressA, addressB));
+            accumulator.record(sourceIsA, packet.getPacketBytes());
         }
 
-        List<HostConversation> list = new ArrayList<>();
-        for (ConversationAccumulator acc : map.values()) {
-            list.add(acc.toModel());
+        List<ConversationAccumulator> sorted = new ArrayList<>(byHostPair.values());
+        sorted.sort(Comparator.comparing((ConversationAccumulator item) -> item.addressA,
+                this::compareHosts).thenComparing(item -> item.addressB, this::compareHosts));
+
+        List<HostConversation> result = new ArrayList<>(sorted.size());
+        for (int index = 0; index < sorted.size(); index++) {
+            result.add(sorted.get(index).toModel(index));
         }
-
-        list.sort((c1, c2) -> {
-            int cmpA = compareHosts(c1.getAddressA(), c2.getAddressA());
-            return (cmpA != 0) ? cmpA : compareHosts(c1.getAddressB(), c2.getAddressB());
-        });
-
-        return list;
+        return result;
     }
 
-    private int compareHosts(String h1, String h2) {
-        if (IPV4_PATTERN.matcher(h1).matches() && IPV4_PATTERN.matcher(h2).matches()) {
-            String[] octets1 = h1.split("\\.");
-            String[] octets2 = h2.split("\\.");
-            for (int i = 0; i < 4; i++) {
-                int diff = Integer.compare(Integer.parseInt(octets1[i]), Integer.parseInt(octets2[i]));
-                if (diff != 0) {
-                    return diff;
-                }
+    private int compareHosts(String first, String second) {
+        if (IPV4_PATTERN.matcher(first).matches() && IPV4_PATTERN.matcher(second).matches()) {
+            String[] firstOctets = first.split("\\.");
+            String[] secondOctets = second.split("\\.");
+            for (int index = 0; index < 4; index++) {
+                int comparison = Integer.compare(Integer.parseInt(firstOctets[index]),
+                    Integer.parseInt(secondOctets[index]));
+                if (comparison != 0) return comparison;
             }
             return 0;
         }
-        return h1.compareToIgnoreCase(h2);
+        return first.compareToIgnoreCase(second);
     }
 
     private static class ConversationAccumulator {
         private final String addressA;
         private final String addressB;
-        private final int streamId;
         private long packetsAToB;
         private long packetsBToA;
+        private long bytesAToB;
+        private long bytesBToA;
+        private boolean bytesAToBComplete = true;
+        private boolean bytesBToAComplete = true;
 
-        ConversationAccumulator(String addressA, String addressB, int streamId) {
+        private ConversationAccumulator(String addressA, String addressB) {
             this.addressA = addressA;
             this.addressB = addressB;
-            this.streamId = streamId;
         }
 
-        void recordPacket(String srcHost) {
-            if (addressA.equals(srcHost)) {
+        private void record(boolean sourceIsA, Long packetBytes) {
+            if (sourceIsA) {
                 packetsAToB++;
+                if (packetBytes == null) bytesAToBComplete = false;
+                else bytesAToB += packetBytes;
             } else {
                 packetsBToA++;
+                if (packetBytes == null) bytesBToAComplete = false;
+                else bytesBToA += packetBytes;
             }
         }
 
-        HostConversation toModel() {
-            return new HostConversation(addressA, addressB, streamId, packetsAToB, packetsBToA);
+        private HostConversation toModel(int streamId) {
+            return new HostConversation(addressA, addressB, streamId,
+                packetsAToB, packetsBToA,
+                bytesAToBComplete ? bytesAToB : null,
+                bytesBToAComplete ? bytesBToA : null);
         }
     }
 
-    private <T> Map<T, Long> countAndSort(java.util.stream.Stream<T> stream, int limit) {
-        Map<T, Long> counts = stream.collect(
-            Collectors.groupingBy(Function.identity(), Collectors.counting())
-        );
+    private <T> Map<T, Long> countAndSort(java.util.stream.Stream<T> values) {
+        Map<T, Long> counts = values.collect(Collectors.groupingBy(Function.identity(),
+            Collectors.counting()));
         return counts.entrySet().stream()
-            .sorted(Map.Entry.comparingByValue(Comparator.reverseOrder()))
-            .limit(limit)
-            .collect(Collectors.toMap(
-                Map.Entry::getKey,
-                Map.Entry::getValue,
-                (a, b) -> a,
-                LinkedHashMap::new
-            ));
+            .sorted(Map.Entry.<T, Long>comparingByValue(Comparator.reverseOrder())
+                .thenComparing(entry -> String.valueOf(entry.getKey()), String.CASE_INSENSITIVE_ORDER))
+            .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue,
+                (first, second) -> first, LinkedHashMap::new));
     }
 }

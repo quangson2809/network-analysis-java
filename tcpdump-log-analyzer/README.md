@@ -1,21 +1,30 @@
-# Tcpdump Log Analyzer (Pure Java IDS)
+# Tcpdump Log Analyzer
 
-Công cụ phân tích log `tcpdump` viết bằng Java thuần (không cần Maven/Gradle), hỗ trợ:
-- Bóc tách chi tiết từng gói tin: Timestamp, Source/Destination (tự ánh xạ service port `.domain` -> `53`, `.http` -> `80`, `.ssh` -> `22`...), TCP Flags + giải nghĩa tiếng Việt, DNS Query, HTTP Method/Path/Version.
-- Thống kê Top Source/Destination, Destination Ports, TCP Flags, DNS Queries.
-- Bảng hội thoại hai chiều **Host Conversations** (`Address A`, `Address B`, `Packets`, `Stream ID`, `Packets A -> B`, `Packets B -> A`) chuẩn theo thứ tự IPv4.
-- Phát hiện 5 kịch bản tấn công mạng: **SYN Flood**, **ICMP Flood**, **Port Scan**, **DNS Tunneling**, và **Brute Force**.
-- Xuất báo cáo JSON (`security_analysis_report.json`).
+Công cụ phân tích log tcpdump bằng Java thuần, chia thành các lớp parser, model, analyzer và report.
 
-## Cách chạy nhanh trên Windows Terminal (PowerShell / CMD)
+## Chạy trên Windows
 
-```powershell
-# Chạy với file log mẫu tự sinh:
-.\run
+    run.bat "D:\captures\tcpdump.log" --json "D:\reports\analysis.json"
 
-# Hoặc chạy thẳng bằng Java 22+:
-java src/com/netsec/tcpdump/TcpdumpAnalyzerApp.java
+## Chạy trên Linux/macOS
 
-# Chạy với file log riêng:
-.\run "D:\UTC\AnNinhMang\onthi\network_attack_sample.txt"
-```
+    ./run.sh ./captures/tcpdump.log --json ./reports/analysis.json
+
+Nếu không truyền file đầu vào, ứng dụng dùng tcpdump_traffic_sample.log trong thư mục hiện hành.
+
+## Các loại kết quả
+
+- Protocol hierarchy: Frames, Ethernet (khi log có Ethernet header), IPv4, IPv6, TCP, UDP, ICMP và ARP.
+- Packet details: timestamp, giao thức mạng/giao vận, source/destination, port, TCP flags, DNS/HTTP metadata và kích thước gói có trong log.
+- Host conversations: Address A, Address B, tổng packets/bytes, Stream ID nội bộ, packets/bytes A → B và B → A.
+- Security alerts: SYN Flood, ICMP Flood, Port Scan, DNS Tunneling, Brute Force và DDoS, kèm toàn bộ evidence được tìm thấy.
+
+Không có giới hạn Top N hay giới hạn số dòng đối với packet details, conversations, alerts và evidence. Byte chỉ được tính khi kích thước được ghi rõ trong log; thiếu dữ liệu sẽ hiển thị N/A, không tự suy đoán.
+
+## Kiểm thử
+
+Yêu cầu JDK 17 trở lên:
+
+    ./test.sh
+
+Test chạy thuần JDK, không cần Maven/Gradle.

@@ -3,25 +3,33 @@ package com.netsec.tcpdump.analyzer;
 import com.netsec.tcpdump.model.Alert;
 import com.netsec.tcpdump.model.Packet;
 
+import java.util.Comparator;
 import java.util.List;
 
 public interface SecurityRule {
     List<Alert> evaluate(List<Packet> packets);
 
-    default String formatPacketEvidence(Packet p) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Line ").append(p.getLineNumber())
-                .append(" (").append(p.getTimestamp()).append("): ")
-                .append(p.getFormattedSource()).append(" -> ").append(p.getFormattedDestination());
-        if (p.getFlags() != null && !p.getFlags().isEmpty()) {
-            sb.append(" Flags [").append(p.getFlags()).append("]");
+    default List<Packet> orderedPackets(List<Packet> packets) {
+        return packets.stream()
+            .sorted(Comparator.comparing(Packet::getTimestamp,
+                Comparator.nullsLast(Comparator.naturalOrder())))
+            .toList();
+    }
+
+    default String formatPacketEvidence(Packet packet) {
+        StringBuilder evidence = new StringBuilder();
+        evidence.append("Line ").append(packet.getLineNumber())
+            .append(" (").append(packet.getTimestamp()).append("): ")
+            .append(packet.getFormattedSource()).append(" -> ")
+            .append(packet.getFormattedDestination());
+        if (packet.getFlags() != null && !packet.getFlags().isEmpty()) {
+            evidence.append(" Flags [").append(packet.getFlags()).append("]");
         }
-        if (p.getDnsQuery() != null) {
-            sb.append(" DNS? ").append(p.getDnsQuery());
+        if (packet.getDnsQuery() != null) evidence.append(" DNS? ").append(packet.getDnsQuery());
+        if (packet.getHttpMethod() != null) {
+            evidence.append(" HTTP: ").append(packet.getHttpMethod()).append(" ").append(packet.getHttpPath());
         }
-        if (p.getHttpMethod() != null) {
-            sb.append(" HTTP: ").append(p.getHttpMethod()).append(" ").append(p.getHttpPath());
-        }
-        return sb.toString();
+        if (packet.getPacketBytes() != null) evidence.append(" length ").append(packet.getPacketBytes());
+        return evidence.toString();
     }
 }

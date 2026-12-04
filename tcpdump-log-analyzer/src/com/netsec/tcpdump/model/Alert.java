@@ -1,6 +1,5 @@
 package com.netsec.tcpdump.model;
 
-import java.util.Collections;
 import java.util.List;
 
 public class Alert {
@@ -17,7 +16,7 @@ public class Alert {
         this.category = category;
         this.title = title;
         this.description = description;
-        this.evidence = Collections.unmodifiableList(evidence);
+        this.evidence = List.copyOf(evidence);
         this.recommendation = recommendation;
     }
 

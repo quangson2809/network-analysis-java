@@ -3,110 +3,183 @@ package com.netsec.tcpdump.report;
 import com.netsec.tcpdump.model.Alert;
 import com.netsec.tcpdump.model.AnalysisConfig;
 import com.netsec.tcpdump.model.HostConversation;
+import com.netsec.tcpdump.model.Packet;
 import com.netsec.tcpdump.model.TrafficStatistics;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
 public class JsonReportWriter {
-
-    public void write(AnalysisConfig config, TrafficStatistics stats, List<Alert> alerts) throws IOException {
-        StringBuilder sb = new StringBuilder();
-        sb.append("{\n");
-        sb.append("  \"input_file\": \"").append(escape(config.getInputFile().toString())).append("\",\n");
-        sb.append("  \"parsed_packets\": ").append(stats.getParsedPackets()).append(",\n");
-        sb.append("  \"ignored_non_empty_lines\": ").append(stats.getIgnoredNonEmptyLines()).append(",\n");
-        sb.append("  \"time_start\": \"").append(stats.getTimeStart() != null ? stats.getTimeStart() : "").append("\",\n");
-        sb.append("  \"time_end\": \"").append(stats.getTimeEnd() != null ? stats.getTimeEnd() : "").append("\",\n");
-
-        sb.append("  \"statistics\": {\n");
-        appendMap(sb, 2, "top_sources", stats.getTopSources(), true);
-        appendMap(sb, 2, "top_destinations", stats.getTopDestinations(), true);
-        appendMap(sb, 2, "destination_ports", stats.getDestinationPorts(), true);
-        appendMap(sb, 2, "tcp_flags", stats.getTcpFlags(), true);
-        appendMap(sb, 2, "dns_queries", stats.getDnsQueries(), true);
-        appendConversations(sb, 2, "conversations", stats.getConversations(), false);
-        sb.append("  },\n");
-
-        sb.append("  \"alerts\": [\n");
-        for (int i = 0; i < alerts.size(); i++) {
-            Alert a = alerts.get(i);
-            sb.append("    {\n");
-            appendJsonField(sb, 3, "severity", a.getSeverity(), true);
-            appendJsonField(sb, 3, "category", a.getCategory(), true);
-            appendJsonField(sb, 3, "title", a.getTitle(), true);
-            appendJsonField(sb, 3, "description", a.getDescription(), true);
-            sb.append("      \"evidence\": [\n");
-            List<String> evList = a.getEvidence();
-            for (int j = 0; j < evList.size(); j++) {
-                sb.append("        \"").append(escape(evList.get(j))).append("\"")
-                  .append(j < evList.size() - 1 ? "," : "").append("\n");
-            }
-            sb.append("      ],\n");
-            appendJsonField(sb, 3, "recommendation", a.getRecommendation(), false);
-            sb.append("    }").append(i < alerts.size() - 1 ? "," : "").append("\n");
-        }
-        sb.append("  ]\n");
-        sb.append("}\n");
-
-        Files.writeString(config.getOutputJsonFile(), sb.toString(), StandardCharsets.UTF_8);
+    public void write(AnalysisConfig config, TrafficStatistics stats,
+                      List<Alert> alerts) throws IOException {
+        write(config, stats, alerts, List.of());
     }
 
-    private <K> void appendMap(StringBuilder sb, int indent, String key, Map<K, Long> map, boolean comma) {
-        String pad = "  ".repeat(indent);
-        String inner = "  ".repeat(indent + 1);
-        sb.append(pad).append("\"").append(escape(key)).append("\": {\n");
-        int idx = 0;
-        for (Map.Entry<K, Long> entry : map.entrySet()) {
-            sb.append(inner).append("\"").append(escape(String.valueOf(entry.getKey()))).append("\": ")
-              .append(entry.getValue())
-              .append(idx < map.size() - 1 ? "," : "").append("\n");
-            idx++;
-        }
-        sb.append(pad).append("}").append(comma ? "," : "").append("\n");
+    public void write(AnalysisConfig config, TrafficStatistics stats,
+                      List<Alert> alerts, List<Packet> packets) throws IOException {
+        StringBuilder json = new StringBuilder(4096);
+        json.append("{\n");
+        appendStringField(json, 1, "input_file", config.getInputFile().toString(), true);
+        appendNumberField(json, 1, "parsed_packets", stats.getParsedPackets(), true);
+        appendNumberField(json, 1, "ignored_non_empty_lines", stats.getIgnoredNonEmptyLines(), true);
+        appendNumberArray(json, 1, "ignored_line_numbers", stats.getIgnoredLineNumbers(), true);
+        appendStringField(json, 1, "time_start", stringOrEmpty(stats.getTimeStart()), true);
+        appendStringField(json, 1, "time_end", stringOrEmpty(stats.getTimeEnd()), true);
+
+        json.append("  \"statistics\": {\n");
+        appendMap(json, 2, "protocols", stats.getProtocolCounts(), true);
+        appendMap(json, 2, "top_sources", stats.getTopSources(), true);
+        appendMap(json, 2, "top_destinations", stats.getTopDestinations(), true);
+        appendMap(json, 2, "destination_ports", stats.getDestinationPorts(), true);
+        appendMap(json, 2, "tcp_flags", stats.getTcpFlags(), true);
+        appendMap(json, 2, "dns_queries", stats.getDnsQueries(), true);
+        appendConversations(json, 2, "conversations", stats.getConversations(), false);
+        json.append("  },\n");
+
+        appendPackets(json, packets, true);
+        appendAlerts(json, alerts, false);
+        json.append("}\n");
+
+        Path output = config.getOutputJsonFile().toAbsolutePath();
+        Path parent = output.getParent();
+        if (parent != null) Files.createDirectories(parent);
+        Files.writeString(output, json.toString(), StandardCharsets.UTF_8);
     }
 
-    private void appendConversations(StringBuilder sb, int indent, String key,
-                                     List<HostConversation> list, boolean comma) {
+    private void appendPackets(StringBuilder json, List<Packet> packets, boolean comma) {
+        json.append("  \"packets\": [\n");
+        for (int index = 0; index < packets.size(); index++) {
+            Packet packet = packets.get(index);
+            json.append("    {\n");
+            appendNumberField(json, 3, "line_number", packet.getLineNumber(), true);
+            appendStringField(json, 3, "timestamp", stringOrEmpty(packet.getTimestamp()), true);
+            appendStringField(json, 3, "raw_timestamp", packet.getRawTimestamp(), true);
+            appendStringField(json, 3, "network_protocol", packet.getProtocol(), true);
+            appendStringField(json, 3, "transport_protocol", packet.getTransportProtocol(), true);
+            appendStringField(json, 3, "source_host", packet.getSrcHost(), true);
+            appendNumberOrNullField(json, 3, "source_port", packet.getSrcPort(), true);
+            appendStringField(json, 3, "destination_host", packet.getDstHost(), true);
+            appendNumberOrNullField(json, 3, "destination_port", packet.getDstPort(), true);
+            appendNumberOrNullField(json, 3, "packet_bytes", packet.getPacketBytes(), true);
+            appendStringField(json, 3, "tcp_flags", packet.getFlags(), true);
+            appendStringField(json, 3, "tcp_flag_meaning", packet.getTcpFlagMeaning(), true);
+            appendStringField(json, 3, "dns_query", packet.getDnsQuery(), true);
+            appendStringField(json, 3, "http_method", packet.getHttpMethod(), true);
+            appendStringField(json, 3, "http_path", packet.getHttpPath(), true);
+            appendStringField(json, 3, "http_version", packet.getHttpVersion(), true);
+            appendStringField(json, 3, "raw_line", packet.getRawLine(), false);
+            json.append("    }").append(index < packets.size() - 1 ? "," : "").append("\n");
+        }
+        json.append("  ]").append(comma ? "," : "").append("\n");
+    }
+
+    private void appendAlerts(StringBuilder json, List<Alert> alerts, boolean comma) {
+        json.append("  \"alerts\": [\n");
+        for (int index = 0; index < alerts.size(); index++) {
+            Alert alert = alerts.get(index);
+            json.append("    {\n");
+            appendStringField(json, 3, "severity", alert.getSeverity(), true);
+            appendStringField(json, 3, "category", alert.getCategory(), true);
+            appendStringField(json, 3, "title", alert.getTitle(), true);
+            appendStringField(json, 3, "description", alert.getDescription(), true);
+            appendStringArray(json, 3, "evidence", alert.getEvidence(), true);
+            appendStringField(json, 3, "recommendation", alert.getRecommendation(), false);
+            json.append("    }").append(index < alerts.size() - 1 ? "," : "").append("\n");
+        }
+        json.append("  ]").append(comma ? "," : "").append("\n");
+    }
+
+    private void appendConversations(StringBuilder json, int indent, String key,
+                                     List<HostConversation> conversations, boolean comma) {
         String pad = "  ".repeat(indent);
         String itemPad = "  ".repeat(indent + 1);
-        sb.append(pad).append("\"").append(escape(key)).append("\": [\n");
-        for (int i = 0; i < list.size(); i++) {
-            HostConversation c = list.get(i);
-            sb.append(itemPad).append("{\n");
-            appendJsonField(sb, indent + 2, "address_a", c.getAddressA(), true);
-            appendJsonField(sb, indent + 2, "address_b", c.getAddressB(), true);
-            appendJsonNumber(sb, indent + 2, "packets", c.getTotalPackets(), true);
-            appendJsonNumber(sb, indent + 2, "stream_id", c.getStreamId(), true);
-            appendJsonNumber(sb, indent + 2, "packets_a_to_b", c.getPacketsAToB(), true);
-            appendJsonNumber(sb, indent + 2, "packets_b_to_a", c.getPacketsBToA(), false);
-            sb.append(itemPad).append("}").append(i < list.size() - 1 ? "," : "").append("\n");
+        json.append(pad).append("\"").append(escape(key)).append("\": [\n");
+        for (int index = 0; index < conversations.size(); index++) {
+            HostConversation conversation = conversations.get(index);
+            json.append(itemPad).append("{\n");
+            appendStringField(json, indent + 2, "address_a", conversation.getAddressA(), true);
+            appendStringField(json, indent + 2, "address_b", conversation.getAddressB(), true);
+            appendNumberField(json, indent + 2, "packets", conversation.getTotalPackets(), true);
+            appendNumberOrNullField(json, indent + 2, "bytes", conversation.getTotalBytes(), true);
+            appendNumberField(json, indent + 2, "stream_id", conversation.getStreamId(), true);
+            appendNumberField(json, indent + 2, "packets_a_to_b", conversation.getPacketsAToB(), true);
+            appendNumberField(json, indent + 2, "packets_b_to_a", conversation.getPacketsBToA(), true);
+            appendNumberOrNullField(json, indent + 2, "bytes_a_to_b", conversation.getBytesAToB(), true);
+            appendNumberOrNullField(json, indent + 2, "bytes_b_to_a", conversation.getBytesBToA(), false);
+            json.append(itemPad).append("}").append(index < conversations.size() - 1 ? "," : "").append("\n");
         }
-        sb.append(pad).append("]").append(comma ? "," : "").append("\n");
+        json.append(pad).append("]").append(comma ? "," : "").append("\n");
     }
 
-    private void appendJsonField(StringBuilder sb, int indent, String key, String value, boolean comma) {
+    private <K> void appendMap(StringBuilder json, int indent, String key,
+                               Map<K, Long> values, boolean comma) {
         String pad = "  ".repeat(indent);
-        sb.append(pad).append("\"").append(escape(key)).append("\": \"")
-          .append(escape(value != null ? value : "")).append("\"")
-          .append(comma ? "," : "").append("\n");
+        String inner = "  ".repeat(indent + 1);
+        json.append(pad).append("\"").append(escape(key)).append("\": {\n");
+        int index = 0;
+        for (Map.Entry<K, Long> entry : values.entrySet()) {
+            json.append(inner).append("\"").append(escape(String.valueOf(entry.getKey())))
+                .append("\": ").append(entry.getValue())
+                .append(++index < values.size() ? "," : "").append("\n");
+        }
+        json.append(pad).append("}").append(comma ? "," : "").append("\n");
     }
 
-    private void appendJsonNumber(StringBuilder sb, int indent, String key, long value, boolean comma) {
-        String pad = "  ".repeat(indent);
-        sb.append(pad).append("\"").append(escape(key)).append("\": ")
-          .append(value)
-          .append(comma ? "," : "").append("\n");
+    private void appendStringField(StringBuilder json, int indent, String key,
+                                   String value, boolean comma) {
+        json.append("  ".repeat(indent)).append("\"").append(escape(key)).append("\": \"")
+            .append(escape(value == null ? "" : value)).append("\"")
+            .append(comma ? "," : "").append("\n");
     }
 
-    private String escape(String s) {
-        return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
+    private void appendNumberField(StringBuilder json, int indent, String key,
+                                   long value, boolean comma) {
+        json.append("  ".repeat(indent)).append("\"").append(escape(key)).append("\": ")
+            .append(value).append(comma ? "," : "").append("\n");
+    }
+
+    private void appendNumberOrNullField(StringBuilder json, int indent, String key,
+                                         Number value, boolean comma) {
+        json.append("  ".repeat(indent)).append("\"").append(escape(key)).append("\": ")
+            .append(value == null ? "null" : value).append(comma ? "," : "").append("\n");
+    }
+
+    private void appendStringArray(StringBuilder json, int indent, String key,
+                                   List<String> values, boolean comma) {
+        json.append("  ".repeat(indent)).append("\"").append(escape(key)).append("\": [\n");
+        for (int index = 0; index < values.size(); index++) {
+            json.append("  ".repeat(indent + 1)).append("\"")
+                .append(escape(values.get(index))).append("\"")
+                .append(index < values.size() - 1 ? "," : "").append("\n");
+        }
+        json.append("  ".repeat(indent)).append("]").append(comma ? "," : "").append("\n");
+    }
+
+    private void appendNumberArray(StringBuilder json, int indent, String key,
+                                   List<Integer> values, boolean comma) {
+        json.append("  ".repeat(indent)).append("\"").append(escape(key)).append("\": [");
+        for (int index = 0; index < values.size(); index++) {
+            if (index > 0) json.append(", ");
+            json.append(values.get(index));
+        }
+        json.append("]").append(comma ? "," : "").append("\n");
+    }
+
+    private String stringOrEmpty(Object value) {
+        return value == null ? "" : value.toString();
+    }
+
+    private String escape(String value) {
+        return value.replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\b", "\\b")
+            .replace("\f", "\\f")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t");
     }
 }

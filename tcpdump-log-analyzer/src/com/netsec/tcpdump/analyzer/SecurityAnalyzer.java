@@ -17,15 +17,14 @@ public class SecurityAnalyzer {
             new PortScanRule(config.getWindowSeconds(), config.getScanThreshold()),
             new DnsTunnelingRule(config.getWindowSeconds(), config.getDnsThreshold()),
             new BruteForceRule(config.getWindowSeconds(), config.getBruteForceThreshold()),
-            new DdosRule(config.getWindowSeconds(),30,6)
+            new DdosRule(config.getWindowSeconds(), config.getDdosPacketThreshold(),
+                config.getDdosThreshold())
         );
     }
 
     public List<Alert> analyze(List<Packet> packets) {
         List<Alert> alerts = new ArrayList<>();
-        for (SecurityRule rule : rules) {
-            alerts.addAll(rule.evaluate(packets));
-        }
-        return alerts;
+        for (SecurityRule rule : rules) alerts.addAll(rule.evaluate(packets));
+        return List.copyOf(alerts);
     }
 }
