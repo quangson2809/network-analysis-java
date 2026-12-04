@@ -1,0 +1,76 @@
+{
+  "input_file": "C:\\Users\\ACER\\Downloads\\gemini-code-1796403465972.txt",
+  "parsed_packets": 20,
+  "ignored_non_empty_lines": 0,
+  "time_start": "2026-12-04T08:00:01.102",
+  "time_end": "2026-12-04T08:00:06.105",
+  "statistics": {
+    "top_sources": {
+      "203.0.113.45": 6,
+      "192.168.1.10": 4,
+      "10.0.0.5": 4,
+      "198.51.100.77": 3,
+      "192.168.1.25": 3
+    },
+    "top_destinations": {
+      "10.0.0.5": 16,
+      "192.168.1.10": 2,
+      "192.168.1.25": 2
+    },
+    "destination_ports": {
+      "80": 4,
+      "22": 4,
+      "443": 4,
+      "60110": 2,
+      "8080": 1,
+      "51234": 1,
+      "23": 1,
+      "3306": 1
+    },
+    "tcp_flags": {
+      "S": 8,
+      "P.": 6,
+      "F.": 2,
+      "S.": 1,
+      ".": 1
+    },
+    "dns_queries": {
+    },
+    "conversations": [
+      {
+        "address_a": "192.168.1.10",
+        "address_b": "10.0.0.5",
+        "packets": 6,
+        "stream_id": 0,
+        "packets_a_to_b": 4,
+        "packets_b_to_a": 2
+      },
+      {
+        "address_a": "192.168.1.25",
+        "address_b": "10.0.0.5",
+        "packets": 5,
+        "stream_id": 2,
+        "packets_a_to_b": 3,
+        "packets_b_to_a": 2
+      },
+      {
+        "address_a": "198.51.100.77",
+        "address_b": "10.0.0.5",
+        "packets": 3,
+        "stream_id": 3,
+        "packets_a_to_b": 3,
+        "packets_b_to_a": 0
+      },
+      {
+        "address_a": "203.0.113.45",
+        "address_b": "10.0.0.5",
+        "packets": 6,
+        "stream_id": 1,
+        "packets_a_to_b": 6,
+        "packets_b_to_a": 0
+      }
+    ]
+  },
+  "alerts": [
+  ]
+}
