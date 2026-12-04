@@ -1,5 +1,10 @@
 package com.netsec.tcpdump;
 
+import com.netsec.tcpdump.analyzer.BruteForceRule;
+import com.netsec.tcpdump.analyzer.DdosRule;
+import com.netsec.tcpdump.analyzer.DnsTunnelingRule;
+import com.netsec.tcpdump.analyzer.IcmpFloodRule;
+import com.netsec.tcpdump.analyzer.PortScanRule;
 import com.netsec.tcpdump.analyzer.SynFloodRule;
 import com.netsec.tcpdump.analyzer.TrafficStatisticsBuilder;
 import com.netsec.tcpdump.model.Alert;
@@ -29,7 +34,7 @@ public final class NetworkAnalysisTest {
         testIpv4Ipv6EthernetAndTransportParsing();
         testConversationDirectionsAndBytes();
         testUncappedConsoleAndJsonReports();
-        testUncappedSecurityEvidence();
+        testEverySecurityRuleAndFullEvidence();
         System.out.println("PASS: all network-analysis tests");
     }
 
@@ -105,6 +110,15 @@ public final class NetworkAnalysisTest {
         equal(Long.valueOf(60), conversation.getBytesAToB(), "A to B byte count");
         equal(Long.valueOf(70), conversation.getBytesBToA(), "B to A byte count");
         equal(Long.valueOf(130), conversation.getTotalBytes(), "conversation byte total");
+
+        List<Packet> incomplete = List.of(
+            packet(1, "10.0.0.2", "10.0.0.10", 443, "S", null, "TCP", 0, 60L),
+            packet(2, "10.0.0.2", "10.0.0.10", 443, "S", null, "TCP", 1, null)
+        );
+        HostConversation incompleteConversation = new TrafficStatisticsBuilder()
+            .build(incomplete, List.of()).getConversations().get(0);
+        equal(null, incompleteConversation.getBytesAToB(),
+            "byte totals are unknown when any packet size in the direction is missing");
     }
 
     private static void testUncappedConsoleAndJsonReports() throws Exception {
@@ -156,18 +170,84 @@ public final class NetworkAnalysisTest {
         }
     }
 
-    private static void testUncappedSecurityEvidence() {
+    private static void testEverySecurityRuleAndFullEvidence() {
         LocalDateTime start = LocalDateTime.of(2026, 12, 1, 12, 0);
-        List<Packet> packets = new ArrayList<>();
+
+        List<Packet> synPackets = new ArrayList<>();
         for (int index = 0; index < 8; index++) {
-            LocalDateTime timestamp = start.plusSeconds(index);
-            packets.add(new Packet(index + 1, timestamp, timestamp.toLocalTime().toString(),
-                "IP", "203.0.113.10", 50000 + index, "198.51.100.10", 443,
-                "S", "SYN", null, null, null, null, "TCP", 60L, "synthetic SYN packet"));
+            synPackets.add(packet(index + 1, "203.0.113.10", "198.51.100.10",
+                443, "S", null, "TCP", index, 60L));
         }
-        List<Alert> alerts = new SynFloodRule(30, 5).evaluate(packets);
-        equal(1, alerts.size(), "SYN flood is detected");
-        equal(9, alerts.get(0).getEvidence().size(), "all eight packets are included as evidence");
+        List<Alert> synAlerts = new SynFloodRule(30, 5).evaluate(synPackets);
+        equal(1, synAlerts.size(), "SYN flood rule detects a burst");
+        equal(9, synAlerts.get(0).getEvidence().size(), "SYN evidence includes every packet");
+
+        List<Packet> icmpPackets = new ArrayList<>();
+        for (int index = 0; index < 4; index++) {
+            icmpPackets.add(packet(index + 1, "203.0.113.20", "198.51.100.20",
+                null, null, null, "ICMP", index, 64L));
+        }
+        List<Alert> icmpAlerts = new IcmpFloodRule(30, 3).evaluate(icmpPackets);
+        equal(1, icmpAlerts.size(), "ICMP flood rule detects a burst");
+        equal(5, icmpAlerts.get(0).getEvidence().size(), "ICMP evidence includes every packet");
+
+        List<Packet> scanPackets = new ArrayList<>();
+        for (int index = 0; index < 8; index++) {
+            scanPackets.add(packet(index + 1, "203.0.113.30", "198.51.100.30",
+                1000 + index, "S", null, "TCP", index, 60L));
+        }
+        List<Alert> scanAlerts = new PortScanRule(30, 8).evaluate(scanPackets);
+        equal(1, scanAlerts.size(), "port scan rule detects eight distinct ports");
+        equal(10, scanAlerts.get(0).getEvidence().size(), "port scan evidence includes every packet");
+
+        List<Packet> dnsPackets = new ArrayList<>();
+        for (int index = 0; index < 4; index++) {
+            dnsPackets.add(packet(index + 1, "203.0.113.40", "198.51.100.53",
+                53, null, "query-" + index + ".example.org", "UDP", index, 60L));
+        }
+        List<Alert> dnsAlerts = new DnsTunnelingRule(30, 4).evaluate(dnsPackets);
+        equal(1, dnsAlerts.size(), "DNS frequency rule detects a window burst");
+        equal(7, dnsAlerts.get(0).getEvidence().size(), "DNS evidence includes every matching query");
+
+        List<Packet> longDnsQuery = List.of(packet(1, "203.0.113.41", "198.51.100.53",
+            53, null, "a".repeat(50) + ".example.org", "UDP", 0, 60L));
+        equal(1, new DnsTunnelingRule(30, 100).evaluate(longDnsQuery).size(),
+            "long DNS label is detected even below frequency threshold");
+
+        List<Packet> bruteForcePackets = new ArrayList<>();
+        for (int index = 0; index < 6; index++) {
+            bruteForcePackets.add(packet(index + 1, "203.0.113.50", "198.51.100.22",
+                22, "S", null, "TCP", index, 60L));
+        }
+        List<Alert> bruteForceAlerts = new BruteForceRule(30, 5).evaluate(bruteForcePackets);
+        equal(1, bruteForceAlerts.size(), "brute-force rule detects repeated auth-port connections");
+        equal(7, bruteForceAlerts.get(0).getEvidence().size(),
+            "brute-force evidence includes every matching attempt");
+
+        List<Packet> ddosPackets = new ArrayList<>();
+        int line = 1;
+        for (int source = 1; source <= 6; source++) {
+            for (int attempt = 0; attempt < 5; attempt++) {
+                ddosPackets.add(packet(line++, "192.0.2." + source, "198.51.100.100",
+                    443, "S", null, "TCP", line, 60L));
+            }
+        }
+        List<Alert> ddosAlerts = new DdosRule(60, 30, 6).evaluate(ddosPackets);
+        equal(1, ddosAlerts.size(), "DDoS rule uses both packet and distinct-source thresholds");
+        equal(32, ddosAlerts.get(0).getEvidence().size(),
+            "DDoS evidence includes all packets and source IPs");
+        check(ddosAlerts.get(0).getEvidence().get(1).contains("192.0.2.6"),
+            "DDoS evidence includes the final source IP");
+    }
+
+    private static Packet packet(int line, String source, String destination, Integer destinationPort,
+                                 String flags, String dnsQuery, String transport,
+                                 int secondsAfterStart, Long bytes) {
+        LocalDateTime timestamp = LocalDateTime.of(2026, 12, 1, 12, 0).plusSeconds(secondsAfterStart);
+        return new Packet(line, timestamp, timestamp.toLocalTime().toString(),
+            "IP", source, 50000, destination, destinationPort,
+            flags, flags == null ? null : "SYN", dnsQuery,
+            null, null, null, transport, bytes, "synthetic packet line");
     }
 
     private static int occurrences(String input, String token) {
