@@ -20,6 +20,8 @@ public class AnalysisConfig {
     private final int bruteForceThreshold;
     private final int ddosThreshold;
     private final int ddosPacketThreshold;
+    private final int macFloodThreshold;
+    private final int mitmConflictThreshold;
 
     public AnalysisConfig(Path inputFile, Path outputJsonFile, LocalDate baseDate,
                           int windowSeconds, int synThreshold, int icmpThreshold,
@@ -34,6 +36,15 @@ public class AnalysisConfig {
                           int windowSeconds, int synThreshold, int icmpThreshold,
                           int scanThreshold, int dnsThreshold, int bruteForceThreshold,
                           int ddosThreshold, int ddosPacketThreshold) {
+        this(inputFile, outputJsonFile, baseDate, windowSeconds, synThreshold, icmpThreshold,
+            scanThreshold, dnsThreshold, bruteForceThreshold, ddosThreshold, ddosPacketThreshold, 20, 2);
+    }
+
+    public AnalysisConfig(Path inputFile, Path outputJsonFile, LocalDate baseDate,
+                          int windowSeconds, int synThreshold, int icmpThreshold,
+                          int scanThreshold, int dnsThreshold, int bruteForceThreshold,
+                          int ddosThreshold, int ddosPacketThreshold,
+                          int macFloodThreshold, int mitmConflictThreshold) {
         this.inputFile = inputFile;
         this.outputJsonFile = outputJsonFile;
         this.baseDate = baseDate;
@@ -45,6 +56,9 @@ public class AnalysisConfig {
         this.bruteForceThreshold = positive("bruteForceThreshold", bruteForceThreshold);
         this.ddosThreshold = positive("ddosThreshold", ddosThreshold);
         this.ddosPacketThreshold = positive("ddosPacketThreshold", ddosPacketThreshold);
+        this.macFloodThreshold = positive("macFloodThreshold", macFloodThreshold);
+        if (mitmConflictThreshold < 2) throw new IllegalArgumentException("mitmConflictThreshold phải từ 2 trở lên.");
+        this.mitmConflictThreshold = mitmConflictThreshold;
     }
 
     private static int positive(String name, int value) {
@@ -66,6 +80,8 @@ public class AnalysisConfig {
         int bruteForceThreshold = 5;
         int ddosThreshold = 6;
         int ddosPacketThreshold = DEFAULT_DDOS_PACKET_THRESHOLD;
+        int macFloodThreshold = 20;
+        int mitmConflictThreshold = 2;
         boolean inputProvided = false;
 
         for (int i = 0; i < args.length; i++) {
@@ -81,6 +97,8 @@ public class AnalysisConfig {
                 case "--brute-force-threshold" -> bruteForceThreshold = Integer.parseInt(requireValue(args, ++i, arg));
                 case "--ddos-threshold" -> ddosThreshold = Integer.parseInt(requireValue(args, ++i, arg));
                 case "--ddos-packet-threshold" -> ddosPacketThreshold = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--mac-flood-threshold" -> macFloodThreshold = Integer.parseInt(requireValue(args, ++i, arg));
+                case "--mitm-conflict-threshold" -> mitmConflictThreshold = Integer.parseInt(requireValue(args, ++i, arg));
                 default -> {
                     if (arg.startsWith("--")) {
                         throw new IllegalArgumentException("Tham số không được hỗ trợ: " + arg);
@@ -96,7 +114,7 @@ public class AnalysisConfig {
 
         return new AnalysisConfig(Paths.get(logFile), Paths.get(jsonFile), baseDate,
             windowSeconds, synThreshold, icmpThreshold, scanThreshold, dnsThreshold,
-            bruteForceThreshold, ddosThreshold, ddosPacketThreshold);
+            bruteForceThreshold, ddosThreshold, ddosPacketThreshold, macFloodThreshold, mitmConflictThreshold);
     }
 
     private static String requireValue(String[] args, int index, String option) {
@@ -117,4 +135,6 @@ public class AnalysisConfig {
     public int getBruteForceThreshold() { return bruteForceThreshold; }
     public int getDdosThreshold() { return ddosThreshold; }
     public int getDdosPacketThreshold() { return ddosPacketThreshold; }
+    public int getMacFloodThreshold() { return macFloodThreshold; }
+    public int getMitmConflictThreshold() { return mitmConflictThreshold; }
 }
