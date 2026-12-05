@@ -35,6 +35,7 @@ public final class NetworkAnalysisTest {
         testConversationDirectionsAndBytes();
         testUncappedConsoleAndJsonReports();
         testEverySecurityRuleAndFullEvidence();
+        testLayerTwoSecurityIndicators();
         System.out.println("PASS: all network-analysis tests");
     }
 
@@ -238,6 +239,32 @@ public final class NetworkAnalysisTest {
             "DDoS evidence includes all packets and source IPs");
         check(ddosAlerts.get(0).getEvidence().get(1).contains("192.0.2.6"),
             "DDoS evidence includes the final source IP");
+    }
+
+
+    private static void testLayerTwoSecurityIndicators() {
+        LocalDate date = LocalDate.of(2026, 12, 5);
+        List<String> lines = new ArrayList<>();
+        for (int i = 1; i <= 20; i++) {
+            lines.add(String.format("2026-12-05 10:00:%02d.000 02:00:00:00:00:%02x > ff:ff:ff:ff:ff:ff, ethertype IPv4 (0x0800), length 60: IP 192.0.2.%d > 198.51.100.1: ICMP echo request, length 32", i, i, i));
+        }
+        List<Packet> packets = new TcpdumpLogParser().parseLines(lines, date).getPackets();
+        equal(20, packets.size(), "Ethernet packets remain parseable for Layer 2 analysis");
+        equal(1, new com.netsec.tcpdump.analyzer.MacFloodingRule(20).evaluate(packets).size(),
+            "distinct Ethernet source MACs trigger MAC flooding heuristic");
+        equal(0, new com.netsec.tcpdump.analyzer.MacFloodingRule(21).evaluate(packets).size(),
+            "MAC flooding threshold is respected");
+
+        List<String> arpLines = List.of(
+            "2026-12-05 10:01:00.000 02:00:00:00:00:01 > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: ARP, Reply 192.0.2.1 is-at 02:00:00:00:00:01",
+            "2026-12-05 10:01:01.000 02:00:00:00:00:02 > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42: ARP, Reply 192.0.2.1 is-at 02:00:00:00:00:02"
+        );
+        List<Packet> arpPackets = new TcpdumpLogParser().parseLines(arpLines, date).getPackets();
+        equal(2, arpPackets.size(), "ARP reply records are parsed");
+        equal(1, new com.netsec.tcpdump.analyzer.MitmDetectionRule(2).evaluate(arpPackets).size(),
+            "conflicting ARP IP-to-MAC bindings trigger possible MITM alert");
+        equal(0, new com.netsec.tcpdump.analyzer.MitmDetectionRule(2).evaluate(packets).size(),
+            "IP-only evidence does not create MITM alert");
     }
 
     private static Packet packet(int line, String source, String destination, Integer destinationPort,
