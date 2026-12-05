@@ -20,6 +20,7 @@ public class Packet {
     private final String httpVersion;
     private final Long packetBytes;
     private final String rawLine;
+    private final String ethernetSourceMac, ethernetDestinationMac, arpSenderMac, arpSenderIp, arpOperation;
 
     public Packet(int lineNumber, LocalDateTime timestamp, String protocol,
                   String srcHost, Integer srcPort, String dstHost, Integer dstPort,
@@ -59,6 +60,12 @@ public class Packet {
         this.httpVersion = httpVersion;
         this.packetBytes = packetBytes;
         this.rawLine = rawLine;
+        java.util.regex.Matcher mac = java.util.regex.Pattern.compile("(?i)([0-9a-f]{2}(?::[0-9a-f]{2}){5})\\s+>\\s+([0-9a-f]{2}(?::[0-9a-f]{2}){5})").matcher(rawLine == null ? "" : rawLine);
+        this.ethernetSourceMac = mac.find() ? mac.group(1).toLowerCase(java.util.Locale.ROOT) : null;
+        this.ethernetDestinationMac = mac.find(0) ? mac.group(2).toLowerCase(java.util.Locale.ROOT) : null;
+        java.util.regex.Matcher arp = java.util.regex.Pattern.compile("(?i)ARP,?\\s*Reply\\s+([0-9.]+)\\s+is-at\\s+([0-9a-f:]{17})").matcher(rawLine == null ? "" : rawLine);
+        if (arp.find()) { this.arpSenderIp=arp.group(1); this.arpSenderMac=arp.group(2).toLowerCase(java.util.Locale.ROOT); this.arpOperation="REPLY"; }
+        else { this.arpSenderIp=null; this.arpSenderMac=null; this.arpOperation=null; }
     }
 
     public int getLineNumber() { return lineNumber; }
@@ -78,6 +85,11 @@ public class Packet {
     public String getHttpVersion() { return httpVersion; }
     public Long getPacketBytes() { return packetBytes; }
     public String getRawLine() { return rawLine; }
+    public String getEthernetSourceMac() { return ethernetSourceMac; }
+    public String getEthernetDestinationMac() { return ethernetDestinationMac; }
+    public String getArpSenderMac() { return arpSenderMac; }
+    public String getArpSenderIp() { return arpSenderIp; }
+    public String getArpOperation() { return arpOperation; }
 
     public String getFormattedSource() {
         return (srcPort != null) ? (srcHost + ":" + srcPort) : srcHost;
