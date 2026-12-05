@@ -33,7 +33,7 @@ Test chạy thuần JDK, không cần Maven/Gradle.
 ## Cảnh báo Layer 2
 
 - **MAC Flooding:** heuristic đếm MAC nguồn duy nhất quan sát được trong log. Mặc định cảnh báo từ 20 MAC khác nhau; cần capture có Ethernet header (tcpdump `-e`).
-- **Possible MITM / ARP Spoofing:** cảnh báo khi cùng một IP được ARP Reply quảng bá bởi nhiều MAC khác nhau (mặc định từ 2 MAC).
+- **Possible MITM / ARP Spoofing:** cảnh báo khi cùng một IP được ARP Reply quảng bá bởi nhiều MAC khác nhau (mặc định từ 2 MAC; chỉnh bằng `--mitm-conflict-threshold N`).
 - Đây là dấu hiệu cần điều tra, không phải kết luận chắc chắn đã xảy ra tấn công. Proxy ARP, gateway dự phòng hoặc thay đổi hạ tầng có thể tạo binding khác nhau.
 - Log IP-only hoặc không có ARP Reply/Ethernet MAC không đủ bằng chứng; hệ thống không suy diễn MAC/MITM từ địa chỉ IP.
 
