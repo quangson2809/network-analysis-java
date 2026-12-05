@@ -18,7 +18,9 @@ public class SecurityAnalyzer {
             new DnsTunnelingRule(config.getWindowSeconds(), config.getDnsThreshold()),
             new BruteForceRule(config.getWindowSeconds(), config.getBruteForceThreshold()),
             new DdosRule(config.getWindowSeconds(), config.getDdosPacketThreshold(),
-                config.getDdosThreshold())
+                config.getDdosThreshold()),
+            new MacFloodingRule(20),
+            new MitmDetectionRule(2)
         );
     }
 
