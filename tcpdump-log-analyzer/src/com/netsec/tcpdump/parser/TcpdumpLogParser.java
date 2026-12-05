@@ -74,6 +74,16 @@ public class TcpdumpLogParser {
     }
 
     public Packet parseLine(String line, int lineNumber, LocalDate defaultDate) {
+        Matcher arpReply = Pattern.compile("(?i)^(?:(\\d{4}-\\d{2}-\\d{2})\\s+)?(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?)\\s+.*?ARP,?\\s*Reply\\s+([0-9.]+)\\s+is-at\\s+([0-9a-f:]{17}).*$").matcher(line);
+        if (arpReply.matches()) {
+            try {
+                LocalDate date = arpReply.group(1) == null ? defaultDate : LocalDate.parse(arpReply.group(1));
+                LocalDateTime timestamp = LocalDateTime.of(date, LocalTime.parse(arpReply.group(2), TIME_FORMATTER));
+                return new Packet(lineNumber, timestamp, arpReply.group(2), "ARP",
+                    arpReply.group(3), null, null, null, null, null, null,
+                    null, null, null, "ARP", parseLength(line), line);
+            } catch (DateTimeException ex) { return null; }
+        }
         Matcher header = LINE_HEADER_PATTERN.matcher(line);
         if (!header.matches()) return null;
 
