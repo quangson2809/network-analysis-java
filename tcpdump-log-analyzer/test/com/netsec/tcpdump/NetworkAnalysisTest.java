@@ -42,13 +42,15 @@ public final class NetworkAnalysisTest {
     private static void testCommandLineArguments() {
         AnalysisConfig config = AnalysisConfig.parseArgs(new String[] {
             "capture.log", "--json", "result.json", "--date", "2026-12-01",
-            "--window", "15", "--ddos-threshold", "4", "--ddos-packet-threshold", "12"
+            "--window", "15", "--ddos-threshold", "4", "--ddos-packet-threshold", "12", "--mac-flood-threshold", "25", "--mitm-conflict-threshold", "3"
         });
         equal(Path.of("capture.log"), config.getInputFile(), "input file must come from CLI");
         equal(Path.of("result.json"), config.getOutputJsonFile(), "output file argument");
         equal(15, config.getWindowSeconds(), "window argument");
         equal(4, config.getDdosThreshold(), "minimum distributed sources argument");
         equal(12, config.getDdosPacketThreshold(), "DDoS packet threshold argument");
+        equal(25, config.getMacFloodThreshold(), "MAC flooding threshold argument");
+        equal(3, config.getMitmConflictThreshold(), "MITM conflict threshold argument");
         expectFailure(() -> AnalysisConfig.parseArgs(new String[] {"--window"}), "missing option value");
         expectFailure(() -> AnalysisConfig.parseArgs(new String[] {"--unknown", "value"}), "unknown option");
     }
