@@ -36,3 +36,5 @@ Test chạy thuần JDK, không cần Maven/Gradle.
 - **Possible MITM / ARP Spoofing:** cảnh báo khi cùng một IP được ARP Reply quảng bá bởi nhiều MAC khác nhau (mặc định từ 2 MAC).
 - Đây là dấu hiệu cần điều tra, không phải kết luận chắc chắn đã xảy ra tấn công. Proxy ARP, gateway dự phòng hoặc thay đổi hạ tầng có thể tạo binding khác nhau.
 - Log IP-only hoặc không có ARP Reply/Ethernet MAC không đủ bằng chứng; hệ thống không suy diễn MAC/MITM từ địa chỉ IP.
+
+<!-- Layer 2 detector implementation included in feature branch. -->
